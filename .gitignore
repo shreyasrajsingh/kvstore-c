@@ -1,0 +1,4 @@
+build/
+*.wal
+*.compact
+.DS_Store
