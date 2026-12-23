@@ -10,9 +10,10 @@ static void print_usage(const char *prog) {
             "  %s <db_file> put <key> <value>\n"
             "  %s <db_file> get <key>\n"
             "  %s <db_file> del <key>\n"
+            "  %s <db_file> keys [prefix]\n"
             "  %s <db_file> compact\n"
             "  %s <db_file> stats\n",
-            prog, prog, prog, prog, prog);
+            prog, prog, prog, prog, prog, prog);
 }
 
 int main(int argc, char **argv) {
@@ -54,6 +55,20 @@ int main(int argc, char **argv) {
         if (rc != KV_OK) {
             fprintf(stderr, "delete failed (%d)\n", rc);
             exit_code = 1;
+        }
+    } else if (strcmp(cmd, "keys") == 0 && (argc == 3 || argc == 4)) {
+        const char *prefix = argc == 4 ? argv[3] : NULL;
+        char **keys = NULL;
+        size_t count = 0;
+        rc = kv_keys(store, prefix, &keys, &count);
+        if (rc != KV_OK) {
+            fprintf(stderr, "keys failed (%d)\n", rc);
+            exit_code = 1;
+        } else {
+            for (size_t i = 0; i < count; i++) {
+                printf("%s\n", keys[i]);
+            }
+            kv_free_keys(keys, count);
         }
     } else if (strcmp(cmd, "compact") == 0 && argc == 3) {
         rc = kv_compact(store);

@@ -133,6 +133,24 @@ static kv_status_t index_put(kv_store_t *store, const char *key, size_t klen,
     return KV_OK;
 }
 
+static kv_entry_t *index_find(const kv_store_t *store, const char *key) {
+    size_t idx = (size_t)(fnv1a_hash(key) % store->bucket_count);
+    kv_entry_t *cur = store->buckets[idx];
+    while (cur) {
+        if (strcmp(cur->key, key) == 0) {
+            return cur;
+        }
+        cur = cur->next;
+    }
+    return NULL;
+}
+
+static int cmp_str_ptr(const void *a, const void *b) {
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return strcmp(sa, sb);
+}
+
 static int index_delete(kv_store_t *store, const char *key) {
     size_t idx = (size_t)(fnv1a_hash(key) % store->bucket_count);
     kv_entry_t *prev = NULL;
@@ -324,18 +342,13 @@ kv_status_t kv_get(kv_store_t *store, const char *key, char **out_value) {
     if (!store || !key || !out_value) return KV_ERR_INVALID_ARG;
     *out_value = NULL;
 
-    size_t idx = (size_t)(fnv1a_hash(key) % store->bucket_count);
-    kv_entry_t *cur = store->buckets[idx];
-    while (cur) {
-        if (strcmp(cur->key, key) == 0) {
-            char *copy = dup_str(cur->value, strlen(cur->value));
-            if (!copy) return KV_ERR_NOMEM;
-            *out_value = copy;
-            return KV_OK;
-        }
-        cur = cur->next;
-    }
-    return KV_ERR_NOT_FOUND;
+    kv_entry_t *entry = index_find(store, key);
+    if (!entry) return KV_ERR_NOT_FOUND;
+
+    char *copy = dup_str(entry->value, strlen(entry->value));
+    if (!copy) return KV_ERR_NOMEM;
+    *out_value = copy;
+    return KV_OK;
 }
 
 kv_status_t kv_delete(kv_store_t *store, const char *key) {
@@ -343,7 +356,7 @@ kv_status_t kv_delete(kv_store_t *store, const char *key) {
     size_t klen = strlen(key);
     if (klen == 0 || klen > KV_MAX_RECORD_FIELD) return KV_ERR_INVALID_ARG;
 
-    if (!index_delete(store, key)) {
+    if (!index_find(store, key)) {
         return KV_ERR_NOT_FOUND;
     }
 
@@ -353,9 +366,69 @@ kv_status_t kv_delete(kv_store_t *store, const char *key) {
                                   "", 0, &written);
     if (rc != KV_OK) return rc;
 
+    index_delete(store, key);
     store->total_records++;
     store->wal_bytes += written;
     return KV_OK;
+}
+
+kv_status_t kv_keys(const kv_store_t *store, const char *prefix,
+                    char ***out_keys, size_t *out_count) {
+    if (!store || !out_keys || !out_count) return KV_ERR_INVALID_ARG;
+    *out_keys = NULL;
+    *out_count = 0;
+
+    if (store->live_keys == 0) {
+        return KV_OK;
+    }
+
+    size_t prefix_len = prefix ? strlen(prefix) : 0;
+    size_t matched = 0;
+    for (size_t i = 0; i < store->bucket_count; i++) {
+        kv_entry_t *cur = store->buckets[i];
+        while (cur) {
+            if (prefix_len == 0 || strncmp(cur->key, prefix, prefix_len) == 0) {
+                matched++;
+            }
+            cur = cur->next;
+        }
+    }
+
+    if (matched == 0) {
+        return KV_OK;
+    }
+
+    char **keys = calloc(matched, sizeof(char *));
+    if (!keys) return KV_ERR_NOMEM;
+
+    size_t pos = 0;
+    for (size_t i = 0; i < store->bucket_count; i++) {
+        kv_entry_t *cur = store->buckets[i];
+        while (cur) {
+            if (prefix_len == 0 || strncmp(cur->key, prefix, prefix_len) == 0) {
+                keys[pos] = dup_str(cur->key, strlen(cur->key));
+                if (!keys[pos]) {
+                    kv_free_keys(keys, pos);
+                    return KV_ERR_NOMEM;
+                }
+                pos++;
+            }
+            cur = cur->next;
+        }
+    }
+
+    qsort(keys, matched, sizeof(char *), cmp_str_ptr);
+    *out_keys = keys;
+    *out_count = matched;
+    return KV_OK;
+}
+
+void kv_free_keys(char **keys, size_t count) {
+    if (!keys) return;
+    for (size_t i = 0; i < count; i++) {
+        free(keys[i]);
+    }
+    free(keys);
 }
 
 kv_status_t kv_compact(kv_store_t *store) {

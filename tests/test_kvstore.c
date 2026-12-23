@@ -113,10 +113,89 @@ static void test_corrupt_tail_recovery(const char *path) {
     remove(path);
 }
 
+static void test_keys_listing_and_prefix_scan(const char *path) {
+    remove(path);
+
+    kv_store_t *db = NULL;
+    assert(kv_open(path, &db) == KV_OK);
+
+    char **keys = NULL;
+    size_t count = 99;
+    assert(kv_keys(db, NULL, &keys, &count) == KV_OK);
+    assert(count == 0 && keys == NULL);
+
+    assert(kv_put(db, "user:2", "bob") == KV_OK);
+    assert(kv_put(db, "cfg:mode", "prod") == KV_OK);
+    assert(kv_put(db, "user:1", "alice") == KV_OK);
+    assert(kv_put(db, "user:3", "carol") == KV_OK);
+    assert(kv_delete(db, "user:2") == KV_OK);
+
+    assert(kv_keys(db, NULL, &keys, &count) == KV_OK);
+    assert(count == 3);
+    assert(strcmp(keys[0], "cfg:mode") == 0);
+    assert(strcmp(keys[1], "user:1") == 0);
+    assert(strcmp(keys[2], "user:3") == 0);
+    kv_free_keys(keys, count);
+
+    assert(kv_keys(db, "user:", &keys, &count) == KV_OK);
+    assert(count == 2);
+    assert(strcmp(keys[0], "user:1") == 0);
+    assert(strcmp(keys[1], "user:3") == 0);
+    kv_free_keys(keys, count);
+
+    assert(kv_keys(db, "missing:", &keys, &count) == KV_OK);
+    assert(count == 0 && keys == NULL);
+    kv_free_keys(NULL, 0);
+
+    kv_close(db);
+    remove(path);
+}
+
+static void test_invalid_args_and_crc32_bit_flip(const char *path) {
+    remove(path);
+
+    kv_store_t *db = NULL;
+    assert(kv_open(NULL, &db) == KV_ERR_INVALID_ARG);
+    assert(kv_open(path, &db) == KV_OK);
+
+    assert(kv_put(db, "", "val") == KV_ERR_INVALID_ARG);
+    assert(kv_delete(db, "nonexistent") == KV_ERR_NOT_FOUND);
+    assert(kv_put(db, "empty_val", "") == KV_OK);
+    assert(kv_put(db, "first", "alpha") == KV_OK);
+    assert(kv_put(db, "second", "beta") == KV_OK);
+
+    char *val = NULL;
+    assert(kv_get(db, "empty_val", &val) == KV_OK);
+    assert(strcmp(val, "") == 0);
+    free(val);
+    kv_close(db);
+
+    /* Flip the last byte of the WAL to corrupt the final record's payload CRC */
+    FILE *fp = fopen(path, "r+b");
+    assert(fp != NULL);
+    assert(fseek(fp, -1, SEEK_END) == 0);
+    int ch = fgetc(fp);
+    assert(ch != EOF);
+    assert(fseek(fp, -1, SEEK_END) == 0);
+    fputc(ch ^ 0xFF, fp);
+    fclose(fp);
+
+    assert(kv_open(path, &db) == KV_OK);
+    assert(kv_get(db, "first", &val) == KV_OK);
+    assert(strcmp(val, "alpha") == 0);
+    free(val);
+    assert(kv_get(db, "second", &val) == KV_ERR_NOT_FOUND);
+
+    kv_close(db);
+    remove(path);
+}
+
 int main(void) {
     test_crud_and_persistence("build/kvstore_test_crud.wal");
     test_compaction_and_rehash("build/kvstore_test_compact.wal");
     test_corrupt_tail_recovery("build/kvstore_test_corrupt.wal");
+    test_keys_listing_and_prefix_scan("build/kvstore_test_keys.wal");
+    test_invalid_args_and_crc32_bit_flip("build/kvstore_test_crc.wal");
     printf("All kvstore-c tests passed!\n");
     return 0;
 }

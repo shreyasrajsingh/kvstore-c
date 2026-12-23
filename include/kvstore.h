@@ -31,6 +31,9 @@ void kv_close(kv_store_t *store);
 kv_status_t kv_put(kv_store_t *store, const char *key, const char *value);
 kv_status_t kv_get(kv_store_t *store, const char *key, char **out_value);
 kv_status_t kv_delete(kv_store_t *store, const char *key);
+kv_status_t kv_keys(const kv_store_t *store, const char *prefix,
+                    char ***out_keys, size_t *out_count);
+void kv_free_keys(char **keys, size_t count);
 kv_status_t kv_compact(kv_store_t *store);
 kv_status_t kv_stats(const kv_store_t *store, kv_stats_t *out_stats);
 

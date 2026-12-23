@@ -25,6 +25,8 @@ make test
 ```bash
 ./build/kvstore demo.wal put service auth-api
 ./build/kvstore demo.wal get service
+./build/kvstore demo.wal keys
+./build/kvstore demo.wal keys serv
 ./build/kvstore demo.wal stats
 ./build/kvstore demo.wal del service
 ./build/kvstore demo.wal compact
